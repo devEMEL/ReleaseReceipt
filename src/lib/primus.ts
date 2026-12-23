@@ -207,9 +207,23 @@ export async function generateAndVerifyNpmProof(
       attestorAddresses,
     };
   } catch (err) {
-    const errObj = err as { code?: unknown; message?: unknown } | null;
+    const errObj = err as {
+      name?: unknown;
+      code?: unknown;
+      subCode?: unknown;
+      message?: unknown;
+      data?: unknown;
+    } | null;
     const primusCode = errObj?.code != null ? String(errObj.code) : "";
     const rawMsg = typeof errObj?.message === "string" ? errObj.message : "";
+
+    console.error("[primus] startAttestation error:", {
+      name: errObj?.name,
+      code: primusCode,
+      subCode: errObj?.subCode,
+      message: rawMsg,
+      data: errObj?.data,
+    });
 
     let message = "Primus zkTLS attestation failed to complete. Please try again.";
     if (primusCode === "-1002003" || primusCode === "-1002005" || /quota/i.test(rawMsg)) {
@@ -219,6 +233,8 @@ export async function generateAndVerifyNpmProof(
     } else if (primusCode === "10003" || primusCode === "10004" || /connect.*pado|proxy/i.test(rawMsg)) {
       message =
         "Unable to connect to the Primus attestor network (api2.padolabs.org:443). Check network/firewall access or try from your deployed environment.";
+    } else if (rawMsg) {
+      message = `Primus zkTLS attestation failed (${primusCode ? `code ${primusCode}: ` : ""}${rawMsg}).`;
     } else if (primusCode) {
       message = `Primus zkTLS attestation failed (SDK code ${primusCode}). Please try again.`;
     }
