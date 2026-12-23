@@ -123,6 +123,35 @@ export type ProofGenerationResult =
       message: string;
     };
 
+let cachedClient: PrimusCoreTLS | null = null;
+let cachedClientKey = "";
+let initPromise: Promise<PrimusCoreTLS> | null = null;
+
+async function getPrimusClient(appId: string, appSecret: string): Promise<PrimusCoreTLS> {
+  const key = `${appId}:${appSecret.slice(0, 8)}:${appSecret.length}`;
+  if (cachedClient && cachedClientKey === key) {
+    return cachedClient;
+  }
+  if (initPromise && cachedClientKey === key) {
+    return initPromise;
+  }
+
+  cachedClientKey = key;
+  initPromise = (async () => {
+    const client = new PrimusCoreTLS();
+    await client.init(appId, appSecret, "auto");
+    cachedClient = client;
+    return client;
+  })().catch((err) => {
+    cachedClient = null;
+    cachedClientKey = "";
+    initPromise = null;
+    throw err;
+  });
+
+  return initPromise;
+}
+
 export async function generateAndVerifyNpmProof(
   canonicalRegistryUrl: string,
   expectedPackageName: string,
@@ -140,10 +169,8 @@ export async function generateAndVerifyNpmProof(
     };
   }
 
-  const primus = new PrimusCoreTLS();
-
   try {
-    await primus.init(appId, appSecret, "auto");
+    const primus = await getPrimusClient(appId, appSecret);
 
     const request = primus.generateRequestParams(
       {
@@ -212,17 +239,26 @@ export async function generateAndVerifyNpmProof(
       code?: unknown;
       subCode?: unknown;
       message?: unknown;
-      data?: unknown;
+      data?: {
+        retdesc?: unknown;
+        details?: { errlog?: { desc?: unknown } };
+      };
     } | null;
     const primusCode = errObj?.code != null ? String(errObj.code) : "";
     const rawMsg = typeof errObj?.message === "string" ? errObj.message : "";
+    const retdesc =
+      typeof errObj?.data?.retdesc === "string"
+        ? errObj.data.retdesc
+        : typeof errObj?.data?.details?.errlog?.desc === "string"
+          ? errObj.data.details.errlog.desc
+          : "";
 
     console.error("[primus] startAttestation error:", {
       name: errObj?.name,
       code: primusCode,
       subCode: errObj?.subCode,
       message: rawMsg,
-      data: errObj?.data,
+      retdesc,
     });
 
     let message = "Primus zkTLS attestation failed to complete. Please try again.";
@@ -230,9 +266,16 @@ export async function generateAndVerifyNpmProof(
       message = "Primus developer quota is exhausted or expired.";
     } else if (/too many requests/i.test(rawMsg)) {
       message = "Primus attestor rate limit hit. Please wait 20 seconds and try again.";
-    } else if (primusCode === "10003" || primusCode === "10004" || /connect.*pado|proxy/i.test(rawMsg)) {
+    } else if (
+      primusCode === "10003" ||
+      primusCode === "10004" ||
+      /connect.*pado|proxy/i.test(rawMsg) ||
+      /connect.*pado|proxy/i.test(retdesc)
+    ) {
       message =
         "Unable to connect to the Primus attestor network (api2.padolabs.org:443). Check network/firewall access or try from your deployed environment.";
+    } else if (retdesc) {
+      message = `Primus zkTLS attestation failed (${primusCode ? `code ${primusCode}: ` : ""}${retdesc}).`;
     } else if (rawMsg) {
       message = `Primus zkTLS attestation failed (${primusCode ? `code ${primusCode}: ` : ""}${rawMsg}).`;
     } else if (primusCode) {
@@ -244,12 +287,6 @@ export async function generateAndVerifyNpmProof(
       code: "ATTESTATION_FAILED",
       message,
     };
-  } finally {
-    try {
-      await primus.close();
-    } catch {
-      // Ignore cleanup errors
-    }
   }
 }
 
