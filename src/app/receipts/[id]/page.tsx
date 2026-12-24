@@ -121,6 +121,32 @@ export default async function PublicReceiptPage({
                 {new Date(receipt.verifiedAt).toUTCString()}
               </dd>
             </div>
+            <div className="grid grid-cols-1 gap-1 px-4 py-3 sm:grid-cols-3">
+              <dt className="font-medium text-[#525d55]">ECDSA signature</dt>
+              <dd className="sm:col-span-2 text-xs text-[#141b16]">
+                {receipt.ecdsaVerified ? (
+                  <span className="font-medium text-[#16422b]">
+                    Verified (secp256k1 · Primus attestor key)
+                  </span>
+                ) : (
+                  <span className="font-medium text-[#991b1b]">Unverified</span>
+                )}
+              </dd>
+            </div>
+            <div className="grid grid-cols-1 gap-1 px-4 py-3 sm:grid-cols-3">
+              <dt className="font-medium text-[#525d55]">Stored evidence</dt>
+              <dd className="sm:col-span-2 text-xs text-[#141b16]">
+                {receipt.evidenceIntegrityMatch ? (
+                  <span className="font-medium text-[#16422b]">
+                    SHA-256 integrity intact
+                  </span>
+                ) : (
+                  <span className="font-medium text-[#991b1b]">
+                    Integrity mismatch detected
+                  </span>
+                )}
+              </dd>
+            </div>
           </dl>
         </section>
 

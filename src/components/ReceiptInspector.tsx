@@ -6,6 +6,7 @@ import type { PublicReceiptView } from "@/lib/types";
 
 export function ReceiptInspector({ receipt }: { receipt: PublicReceiptView }) {
   const [copied, setCopied] = useState(false);
+  const [copiedSha, setCopiedSha] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [reverifyResult, setReverifyResult] = useState<{
@@ -56,8 +57,50 @@ export function ReceiptInspector({ receipt }: { receipt: PublicReceiptView }) {
     }
   }
 
+  async function handleCopySha() {
+    try {
+      await navigator.clipboard.writeText(receipt.evidenceSha256);
+      setCopiedSha(true);
+      setTimeout(() => setCopiedSha(false), 2500);
+    } catch {
+      // Ignore clipboard errors
+    }
+  }
+
   return (
     <div className="space-y-4">
+      <div className="rounded-lg border border-[#e2dfd7] bg-[#faf8f4] p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wider text-[#525d55]">
+            SHA-256 Evidence Fingerprint (canonical attestation)
+          </span>
+          <button
+            type="button"
+            onClick={handleCopySha}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#d6d2c8] bg-white px-2.5 py-1 text-xs font-medium text-[#141b16] hover:border-[#16422b] transition-colors"
+          >
+            {copiedSha ? (
+              <>
+                <Check className="h-3 w-3 text-[#16422b]" aria-hidden="true" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" aria-hidden="true" />
+                Copy SHA-256
+              </>
+            )}
+          </button>
+        </div>
+        <p className="mt-1.5 font-mono text-xs text-[#141b16] break-all">
+          {receipt.evidenceSha256}
+        </p>
+        <p className="mt-1.5 text-[11px] text-[#525d55]">
+          Locally calculated from canonical JSON of the stored Primus attestation to detect
+          tampering. SHA-256 alone does not prove npm publication.
+        </p>
+      </div>
+
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"

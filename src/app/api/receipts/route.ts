@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { computeAttestationSha256 } from "@/lib/crypto";
 import { generateReceiptId, saveReceipt } from "@/lib/db";
 import { logEvent } from "@/lib/logger";
 import { fetchNpmReleaseMetadata } from "@/lib/npm-registry";
@@ -114,6 +115,7 @@ export async function POST(request: Request) {
 
     const nowIso = new Date().toISOString();
     const receiptId = generateReceiptId();
+    const evidenceSha256 = computeAttestationSha256(proof.attestation);
 
     const record: ReceiptRecord = {
       receiptId,
@@ -129,13 +131,23 @@ export async function POST(request: Request) {
         ...proof.claim,
         ...(proof.claim.integrity ? {} : npmCheck.integrity ? { integrity: npmCheck.integrity } : {}),
       },
+      evidenceSha256,
       schemaVersion: 1,
     };
 
     await saveReceipt(record);
     logEvent("info", "receipt.created", correlationId, { receiptId, packageName, version });
 
-    const baseUrl = process.env.APP_BASE_URL?.trim().replace(/\/$/, "");
+    const configuredBaseUrl = process.env.APP_BASE_URL?.trim().replace(/\/$/, "");
+    const hostHeader =
+      request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+    const isLocalHost =
+      hostHeader.startsWith("localhost") || hostHeader.startsWith("127.0.0.1");
+    const protoHeader =
+      request.headers.get("x-forwarded-proto") || (isLocalHost ? "http" : "https");
+    const requestOrigin = hostHeader ? `${protoHeader}://${hostHeader}` : "";
+    const baseUrl = isLocalHost ? requestOrigin : configuredBaseUrl || requestOrigin;
+
     const receiptPath = `/receipts/${receiptId}`;
     const receiptUrl = baseUrl ? `${baseUrl}${receiptPath}` : receiptPath;
 
@@ -148,6 +160,8 @@ export async function POST(request: Request) {
         version,
         canonicalRegistryUrl,
         primusVerified: true,
+        ecdsaVerified: true,
+        evidenceSha256,
         verifiedAt: nowIso,
         extractedClaim: record.extractedClaim,
       },

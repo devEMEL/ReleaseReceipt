@@ -55,6 +55,9 @@ export async function POST(
     {
       receiptId: id,
       valid: result.valid,
+      ecdsaVerified: result.ecdsaVerified,
+      evidenceIntegrityMatch: result.evidenceIntegrityMatch,
+      evidenceSha256: result.evidenceSha256,
       checkedAt,
       ...(result.reason ? { reason: result.reason } : {}),
     },

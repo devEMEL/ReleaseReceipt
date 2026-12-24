@@ -163,11 +163,11 @@ export function CreateReceiptForm() {
             </button>
             <button
               type="button"
-              onClick={() => fillExample("@primuslabs/zktls-core-sdk", "0.3.9")}
+              onClick={() => fillExample("react", "19.0.0")}
               disabled={isSubmitting}
               className="rounded-md border border-[#e2dfd7] bg-[#faf8f4] px-2 py-1 font-mono text-xs text-[#141b16] hover:border-[#16422b] transition-colors disabled:opacity-50"
             >
-              @primuslabs/zktls-core-sdk@0.3.9
+              react@19.0.0
             </button>
           </div>
 

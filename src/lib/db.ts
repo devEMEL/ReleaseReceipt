@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Pool } from "pg";
+import { computeAttestationSha256 } from "./crypto";
 import type { PublicReceiptView, ReceiptRecord } from "./types";
 
 const LOCAL_STORE_PATH = path.join(process.cwd(), ".data", "receipts.json");
@@ -42,10 +43,12 @@ async function ensurePgTable(): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL,
       attestor_addresses JSONB NOT NULL,
       extracted_claim JSONB NOT NULL,
+      evidence_sha256 TEXT,
       schema_version INTEGER NOT NULL DEFAULT 1,
       last_reverified_at TIMESTAMPTZ,
       last_reverify_passed BOOLEAN
     );
+    ALTER TABLE receipts ADD COLUMN IF NOT EXISTS evidence_sha256 TEXT;
   `);
   pgInitialized = true;
 }
@@ -81,8 +84,8 @@ export async function saveReceipt(record: ReceiptRecord): Promise<void> {
       `INSERT INTO receipts (
         receipt_id, package_name, version, canonical_registry_url,
         attestation_json, primus_verified, verified_at, created_at,
-        attestor_addresses, extracted_claim, schema_version
-      ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10::jsonb, $11)`,
+        attestor_addresses, extracted_claim, evidence_sha256, schema_version
+      ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12)`,
       [
         record.receiptId,
         record.packageName,
@@ -94,6 +97,7 @@ export async function saveReceipt(record: ReceiptRecord): Promise<void> {
         record.createdAt,
         JSON.stringify(record.attestorAddresses),
         JSON.stringify(record.extractedClaim),
+        record.evidenceSha256 ?? null,
         record.schemaVersion,
       ]
     );
@@ -120,7 +124,7 @@ export async function getReceiptById(receiptId: string): Promise<ReceiptRecord |
       `SELECT
         receipt_id, package_name, version, canonical_registry_url,
         attestation_json, primus_verified, verified_at, created_at,
-        attestor_addresses, extracted_claim, schema_version,
+        attestor_addresses, extracted_claim, evidence_sha256, schema_version,
         last_reverified_at, last_reverify_passed
       FROM receipts WHERE receipt_id = $1 LIMIT 1`,
       [receiptId]
@@ -139,6 +143,7 @@ export async function getReceiptById(receiptId: string): Promise<ReceiptRecord |
       createdAt: new Date(row.created_at).toISOString(),
       attestorAddresses: row.attestor_addresses ?? [],
       extractedClaim: row.extracted_claim,
+      ...(typeof row.evidence_sha256 === "string" ? { evidenceSha256: row.evidence_sha256 } : {}),
       schemaVersion: row.schema_version,
       ...(row.last_reverified_at
         ? { lastReverifiedAt: new Date(row.last_reverified_at).toISOString() }
@@ -179,16 +184,26 @@ export async function recordReverificationResult(
 }
 
 export function toPublicReceiptView(record: ReceiptRecord): PublicReceiptView {
+  const computedSha256 = computeAttestationSha256(record.attestationJson);
+  const evidenceSha256 = record.evidenceSha256 || computedSha256;
+  const evidenceIntegrityMatch = computedSha256 === evidenceSha256;
+  const hasSignatures =
+    Array.isArray(record.attestationJson.signatures) &&
+    record.attestationJson.signatures.length > 0;
+
   return {
     receiptId: record.receiptId,
     packageName: record.packageName,
     version: record.version,
     canonicalRegistryUrl: record.canonicalRegistryUrl,
     primusVerified: record.primusVerified,
+    ecdsaVerified: Boolean(record.primusVerified && hasSignatures),
     verifiedAt: record.verifiedAt,
     createdAt: record.createdAt,
     attestorAddresses: record.attestorAddresses,
     extractedClaim: record.extractedClaim,
+    evidenceSha256,
+    evidenceIntegrityMatch,
     schemaVersion: record.schemaVersion,
     ...(record.lastReverifiedAt ? { lastReverifiedAt: record.lastReverifiedAt } : {}),
     ...(typeof record.lastReverifyPassed === "boolean"

@@ -1,4 +1,5 @@
 import { PrimusCoreTLS } from "@primuslabs/zktls-core-sdk";
+import { computeAttestationSha256 } from "./crypto";
 import type { AttestationRecord, ExtractedClaim } from "./types";
 
 const DEFAULT_APP_ID = "0x72aa95c71467806025f6179648bafaa8b8f39739";
@@ -123,33 +124,35 @@ export type ProofGenerationResult =
       message: string;
     };
 
-let cachedClient: PrimusCoreTLS | null = null;
-let cachedClientKey = "";
-let initPromise: Promise<PrimusCoreTLS> | null = null;
+const globalForPrimus = globalThis as typeof globalThis & {
+  __rrPrimusClient?: PrimusCoreTLS | null;
+  __rrPrimusClientKey?: string;
+  __rrPrimusInitPromise?: Promise<PrimusCoreTLS> | null;
+};
 
 async function getPrimusClient(appId: string, appSecret: string): Promise<PrimusCoreTLS> {
   const key = `${appId}:${appSecret.slice(0, 8)}:${appSecret.length}`;
-  if (cachedClient && cachedClientKey === key) {
-    return cachedClient;
+  if (globalForPrimus.__rrPrimusClient && globalForPrimus.__rrPrimusClientKey === key) {
+    return globalForPrimus.__rrPrimusClient;
   }
-  if (initPromise && cachedClientKey === key) {
-    return initPromise;
+  if (globalForPrimus.__rrPrimusInitPromise && globalForPrimus.__rrPrimusClientKey === key) {
+    return globalForPrimus.__rrPrimusInitPromise;
   }
 
-  cachedClientKey = key;
-  initPromise = (async () => {
+  globalForPrimus.__rrPrimusClientKey = key;
+  globalForPrimus.__rrPrimusInitPromise = (async () => {
     const client = new PrimusCoreTLS();
     await client.init(appId, appSecret, "auto");
-    cachedClient = client;
+    globalForPrimus.__rrPrimusClient = client;
     return client;
   })().catch((err) => {
-    cachedClient = null;
-    cachedClientKey = "";
-    initPromise = null;
+    globalForPrimus.__rrPrimusClient = null;
+    globalForPrimus.__rrPrimusClientKey = "";
+    globalForPrimus.__rrPrimusInitPromise = null;
     throw err;
   });
 
-  return initPromise;
+  return globalForPrimus.__rrPrimusInitPromise;
 }
 
 export async function generateAndVerifyNpmProof(
@@ -274,6 +277,9 @@ export async function generateAndVerifyNpmProof(
     ) {
       message =
         "Unable to connect to the Primus attestor network (api2.padolabs.org:443). Check network/firewall access or try from your deployed environment.";
+    } else if (/\[ParseJsonError\]|30004:/.test(retdesc) || /\[ParseJsonError\]|30004:/.test(rawMsg)) {
+      message =
+        "Primus zkTLS could not parse this package's npm manifest (caused by a known SDK JSON-key regex bug when a package.json key contains characters like '(ts|tsx)'). Try another package or version.";
     } else if (retdesc) {
       message = `Primus zkTLS attestation failed (${primusCode ? `code ${primusCode}: ` : ""}${retdesc}).`;
     } else if (rawMsg) {
@@ -296,13 +302,41 @@ export async function reverifyStoredAttestation(
     canonicalRegistryUrl: string;
     packageName: string;
     version: string;
+    evidenceSha256?: string;
   }
-): Promise<{ valid: boolean; reason?: string }> {
+): Promise<{
+  valid: boolean;
+  ecdsaVerified: boolean;
+  evidenceIntegrityMatch: boolean;
+  evidenceSha256: string;
+  reason?: string;
+}> {
+  const computedSha256 = computeAttestationSha256(record.attestationJson);
+  const evidenceIntegrityMatch = record.evidenceSha256
+    ? computedSha256 === record.evidenceSha256
+    : true;
+
+  if (!evidenceIntegrityMatch) {
+    return {
+      valid: false,
+      ecdsaVerified: false,
+      evidenceIntegrityMatch: false,
+      evidenceSha256: computedSha256,
+      reason: "Stored attestation SHA-256 fingerprint does not match the recorded evidence hash.",
+    };
+  }
+
   try {
     const primus = new PrimusCoreTLS();
     const isSignatureValid = primus.verifyAttestation(record.attestationJson as never);
     if (!isSignatureValid) {
-      return { valid: false, reason: "Attestation signature verification failed." };
+      return {
+        valid: false,
+        ecdsaVerified: false,
+        evidenceIntegrityMatch,
+        evidenceSha256: computedSha256,
+        reason: "Primus ECDSA signature verification failed.",
+      };
     }
 
     const binding = validateClaimBinding(
@@ -314,11 +348,28 @@ export async function reverifyStoredAttestation(
     );
 
     if (!binding.ok) {
-      return { valid: false, reason: binding.error };
+      return {
+        valid: false,
+        ecdsaVerified: true,
+        evidenceIntegrityMatch,
+        evidenceSha256: computedSha256,
+        reason: binding.error,
+      };
     }
 
-    return { valid: true };
+    return {
+      valid: true,
+      ecdsaVerified: true,
+      evidenceIntegrityMatch,
+      evidenceSha256: computedSha256,
+    };
   } catch {
-    return { valid: false, reason: "Unable to verify attestation payload." };
+    return {
+      valid: false,
+      ecdsaVerified: false,
+      evidenceIntegrityMatch,
+      evidenceSha256: computedSha256,
+      reason: "Unable to verify attestation payload.",
+    };
   }
 }

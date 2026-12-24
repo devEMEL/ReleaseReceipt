@@ -44,6 +44,7 @@ export interface ReceiptRecord {
   createdAt: string;
   attestorAddresses: string[];
   extractedClaim: ExtractedClaim;
+  evidenceSha256?: string;
   schemaVersion: number;
   lastReverifiedAt?: string;
   lastReverifyPassed?: boolean;
@@ -55,10 +56,13 @@ export interface PublicReceiptView {
   version: string;
   canonicalRegistryUrl: string;
   primusVerified: boolean;
+  ecdsaVerified: boolean;
   verifiedAt: string;
   createdAt: string;
   attestorAddresses: string[];
   extractedClaim: ExtractedClaim;
+  evidenceSha256: string;
+  evidenceIntegrityMatch: boolean;
   schemaVersion: number;
   lastReverifiedAt?: string;
   lastReverifyPassed?: boolean;
